@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stateless Browser Control</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+    <header class="bg-white border-b border-slate-200 px-8 py-4 flex justify-between items-center shadow-sm">
+        <h1 class="text-xl font-bold tracking-tight text-slate-800" data-testid="app-title">Stateless Browser Control</h1>
+        <div id="connection-status" class="flex items-center gap-2 text-sm font-medium text-amber-600" data-testid="sse-status">
+            <span class="h-2.5 w-2.5 rounded-full bg-current animate-pulse"></span>
+            <span id="status-text" data-testid="status-text">Connecting...</span>
+        </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto p-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <!-- Control Panel -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-6 lg:col-span-1">
+            <div class="space-y-4">
+                <h2 class="text-lg font-semibold text-slate-800">Start Browser Session</h2>
+                <form id="start-form" data-testid="webhook-form" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Target URL</label>
+                        <input type="url" id="target-url" value="https://example.com" required
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                               data-testid="target-url">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Browser</label>
+                        <select id="browser-select" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                data-testid="browser-select">
+                            <option value="chrome">Chrome</option>
+                            <option value="firefox">Firefox</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="headless-check" checked class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                               data-testid="headless-check">
+                        <label for="headless-check" class="text-sm text-slate-700">Headless mode</label>
+                    </div>
+                    <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded-lg transition-colors shadow-sm"
+                            data-testid="submit-btn">
+                        Launch Browser
+                    </button>
+                </form>
+            </div>
+
+            <div class="border-t border-slate-200 pt-6 space-y-4">
+                <h2 class="text-lg font-semibold text-slate-800">Session Actions</h2>
+                <div id="session-actions" data-testid="session-actions" class="space-y-2">
+                    <p class="text-sm text-slate-500 italic">Select a session from the list</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sessions List & Live Console -->
+        <div class="space-y-6 lg:col-span-2">
+            <!-- Active Sessions -->
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden" data-testid="sessions-table">
+                <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
+                    <h2 class="text-lg font-semibold text-slate-800">Active Sessions</h2>
+                    <span id="session-count" class="text-xs bg-indigo-100 text-indigo-700 font-semibold px-2.5 py-1 rounded-full" data-testid="session-count">0 Sessions</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 text-xs font-semibold uppercase">
+                                <th class="px-6 py-3">Session ID</th>
+                                <th class="px-6 py-3">Browser</th>
+                                <th class="px-6 py-3">Target URL</th>
+                                <th class="px-6 py-3">Status</th>
+                                <th class="px-6 py-3">PID</th>
+                                <th class="px-6 py-3">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sessions-table-body" class="divide-y divide-slate-200 text-sm" data-testid="jobs-table-body">
+                            <tr>
+                                <td colspan="6" class="px-6 py-8 text-center text-slate-400 italic">No browser sessions active.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Get URL Result -->
+            <div id="url-result" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden hidden" data-testid="url-result">
+                <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
+                    <h2 class="text-lg font-semibold text-slate-800">Active Tab URL</h2>
+                    <button id="close-url-result" class="text-slate-400 hover:text-slate-600" data-testid="close-url-result">×</button>
+                </div>
+                <div class="p-6">
+                    <div id="url-display" class="font-mono text-sm bg-slate-50 p-4 rounded-lg border border-slate-200 break-all" data-testid="url-display"></div>
+                </div>
+            </div>
+
+            <!-- Live Stream Console -->
+            <div class="bg-slate-900 rounded-xl overflow-hidden border border-slate-800 shadow-xl" data-testid="sse-console">
+                <div class="bg-slate-800 px-4 py-2.5 flex justify-between items-center text-slate-300 text-xs font-mono">
+                    <span>LIVE SERVER-SENT EVENTS (SSE)</span>
+                    <button id="clear-logs" class="hover:text-white transition-colors" data-testid="clear-logs">Clear</button>
+                </div>
+                <div id="log-display" class="p-4 font-mono text-xs space-y-1 h-48 overflow-y-auto text-slate-400" data-testid="event-log">
+                    <div class="text-indigo-400">> Initializing SSE stream listener...</div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const logDisplay = document.getElementById('log-display');
+        const statusText = document.getElementById('status-text');
+        const statusContainer = document.getElementById('connection-status');
+        const sessionsTableBody = document.getElementById('sessions-table-body');
+        const sessionCount = document.getElementById('session-count');
+        const urlResult = document.getElementById('url-result');
+        const urlDisplay = document.getElementById('url-display');
+        const closeUrlResult = document.getElementById('close-url-result');
+        const sessionActions = document.getElementById('session-actions');
+
+        let sessions = {};
+        let selectedSessionId = null;
+
+        function addLog(message) {
+            const div = document.createElement('div');
+            const time = new Date().toLocaleTimeString();
+            div.innerHTML = `<span class="text-slate-600">[${time}]</span> ${message}`;
+            logDisplay.appendChild(div);
+            logDisplay.scrollTop = logDisplay.scrollHeight;
+        }
+
+        function getStatusBadge(status) {
+            const badges = {
+                'starting': 'bg-blue-100 text-blue-700',
+                'running': 'bg-emerald-100 text-emerald-700',
+                'stopped': 'bg-slate-100 text-slate-700',
+                'crashed': 'bg-rose-100 text-rose-700',
+                'cleaned': 'bg-amber-100 text-amber-700',
+            };
+            return badges[status] || 'bg-slate-100 text-slate-700';
+        }
+
+        function renderSessions() {
+            const keys = Object.keys(sessions);
+            sessionCount.innerText = `${keys.length} Session${keys.length !== 1 ? 's' : ''}`;
+
+            if (keys.length === 0) {
+                sessionsTableBody.innerHTML = `<tr><td colspan="6" class="px-6 py-8 text-center text-slate-400 italic">No browser sessions active.</td></tr>`;
+                sessionActions.innerHTML = `<p class="text-sm text-slate-500 italic">Select a session from the list</p>`;
+                return;
+            }
+
+            sessionsTableBody.innerHTML = keys.map(id => {
+                const session = sessions[id];
+                const badgeColor = getStatusBadge(session.status);
+
+                return `
+                    <tr class="hover:bg-slate-50 transition-colors ${selectedSessionId === id ? 'bg-indigo-50' : ''}" data-session-id="${id}" data-testid="job-row">
+                        <td class="px-6 py-4 font-mono text-xs text-slate-600" data-testid="job-id">${id}</td>
+                        <td class="px-6 py-4 capitalize" data-testid="job-browser">${session.browser}</td>
+                        <td class="px-6 py-4 truncate max-w-xs text-slate-800" data-testid="job-url">${session.url}</td>
+                        <td class="px-6 py-4"><span class="px-2.5 py-1 rounded-full text-xs font-medium uppercase ${badgeColor}" data-testid="job-status">${session.status}</span></td>
+                        <td class="px-6 py-4 font-mono text-xs" data-testid="job-pid">${session.pid || 'N/A'}</td>
+                        <td class="px-6 py-4">
+                            <div class="flex gap-1">
+                                <button class="get-url-btn px-2 py-1 text-xs bg-indigo-100 text-indigo-700 rounded hover:bg-indigo-200 transition" data-session-id="${id}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="get-url-btn">Get URL</button>
+                                <button class="stop-btn px-2 py-1 text-xs bg-amber-100 text-amber-700 rounded hover:bg-amber-200 transition" data-session-id="${id}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="stop-btn">Stop</button>
+                                <button class="cleanup-btn px-2 py-1 text-xs bg-rose-100 text-rose-700 rounded hover:bg-rose-200 transition" data-session-id="${id}" data-testid="cleanup-btn">Cleanup</button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            // Add click handlers for row selection
+            document.querySelectorAll('#sessions-table-body tr[data-session-id]').forEach(row => {
+                row.addEventListener('click', (e) => {
+                    if (e.target.tagName === 'BUTTON') return;
+                    selectSession(row.dataset.sessionId);
+                });
+            });
+
+            // Add button handlers
+            document.querySelectorAll('.get-url-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    getUrl(e.target.dataset.sessionId);
+                });
+            });
+            document.querySelectorAll('.stop-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    stopSession(e.target.dataset.sessionId);
+                });
+            });
+            document.querySelectorAll('.cleanup-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    cleanupSession(e.target.dataset.sessionId);
+                });
+            });
+        }
+
+        function selectSession(sessionId) {
+            selectedSessionId = sessionId;
+            const session = sessions[sessionId];
+
+            document.querySelectorAll('#sessions-table-body tr').forEach(row => {
+                row.classList.toggle('bg-indigo-50', row.dataset.sessionId === sessionId);
+            });
+
+            sessionActions.innerHTML = `
+                <div class="space-y-2" data-testid="session-actions-panel">
+                    <p class="text-xs text-slate-500 font-mono" data-testid="selected-session-id">${sessionId}</p>
+                    <button class="get-url-btn w-full px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm rounded-lg transition ${session.status !== 'running' ? 'opacity-50 cursor-not-allowed' : ''}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="get-url-btn-main">
+                        Get Active Tab URL
+                    </button>
+                    <button class="stop-btn w-full px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm rounded-lg transition ${session.status !== 'running' ? 'opacity-50 cursor-not-allowed' : ''}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="stop-btn-main">
+                        Stop Browser
+                    </button>
+                    <button class="cleanup-btn w-full px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm rounded-lg transition" data-testid="cleanup-btn-main">
+                        Cleanup Session Data
+                    </button>
+                </div>
+            `;
+
+            sessionActions.querySelector('.get-url-btn')?.addEventListener('click', () => getUrl(sessionId));
+            sessionActions.querySelector('.stop-btn')?.addEventListener('click', () => stopSession(sessionId));
+            sessionActions.querySelector('.cleanup-btn')?.addEventListener('click', () => cleanupSession(sessionId));
+        }
+
+        async function startBrowser() {
+            const targetUrl = document.getElementById('target-url').value;
+            const browser = document.getElementById('browser-select').value;
+            const headless = document.getElementById('headless-check').checked;
+
+            addLog(`Launching <span class="text-indigo-400">${browser}</span> with URL: <span class="text-indigo-400">${targetUrl}</span> (headless: ${headless})...`);
+
+            try {
+                const res = await fetch('/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: targetUrl, browser, headless })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    throw new Error(data.detail || 'Failed to start browser');
+                }
+
+                sessions[data.session_id] = {
+                    ...data,
+                    url: targetUrl,
+                    browser,
+                    headless
+                };
+                renderSessions();
+                selectSession(data.session_id);
+                addLog(`<span class="text-emerald-400">Browser started: ${data.session_id} (PID: ${data.pid}, CDP: ${data.cdp_port})</span>`);
+            } catch (err) {
+                addLog(`<span class="text-rose-400">Failed to start browser: ${err.message}</span>`);
+            }
+        }
+
+        async function getUrl(sessionId) {
+            addLog(`Fetching active tab URL for <span class="text-indigo-400">${sessionId}</span>...`);
+
+            try {
+                const res = await fetch(`/geturl?session_id=${sessionId}`);
+                const data = await res.json();
+
+                if (!res.ok) {
+                    throw new Error(data.detail || 'Failed to get URL');
+                }
+
+                urlDisplay.innerText = data.url;
+                urlResult.classList.remove('hidden');
+                addLog(`<span class="text-emerald-400">Active URL: ${data.url}</span>`);
+            } catch (err) {
+                addLog(`<span class="text-rose-400">Failed to get URL: ${err.message}</span>`);
+            }
+        }
+
+        async function stopSession(sessionId) {
+            addLog(`Stopping browser session <span class="text-indigo-400">${sessionId}</span>...`);
+
+            try {
+                const res = await fetch('/stop', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: sessionId })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    throw new Error(data.detail || 'Failed to stop browser');
+                }
+
+                if (sessions[sessionId]) {
+                    sessions[sessionId].status = 'stopped';
+                }
+                renderSessions();
+                addLog(`<span class="text-emerald-400">Browser stopped: ${sessionId}</span>`);
+            } catch (err) {
+                addLog(`<span class="text-rose-400">Failed to stop browser: ${err.message}</span>`);
+            }
+        }
+
+        async function cleanupSession(sessionId) {
+            addLog(`Cleaning up session <span class="text-indigo-400">${sessionId}</span>...`);
+
+            try {
+                const res = await fetch('/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: sessionId })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    throw new Error(data.detail || 'Failed to cleanup session');
+                }
+
+                delete sessions[sessionId];
+                if (selectedSessionId === sessionId) {
+                    selectedSessionId = null;
+                }
+                renderSessions();
+                addLog(`<span class="text-emerald-400">Session cleaned: ${sessionId}</span>`);
+            } catch (err) {
+                addLog(`<span class="text-rose-400">Failed to cleanup session: ${err.message}</span>`);
+            }
+        }
+
+        closeUrlResult.addEventListener('click', () => {
+            urlResult.classList.add('hidden');
+        });
+
+        document.getElementById('start-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            await startBrowser();
+        });
+
+        document.getElementById('clear-logs').addEventListener('click', () => {
+            logDisplay.innerHTML = '';
+        });
+
+        // SSE Connection
+        function initSSE() {
+            const eventSource = new EventSource('/events');
+
+            eventSource.onopen = () => {
+                statusText.innerText = 'Connected';
+                statusContainer.className = 'flex items-center gap-2 text-sm font-medium text-emerald-600';
+                addLog('<span class="text-emerald-400">SSE connection established.</span>');
+            };
+
+            eventSource.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                addLog(`Event: <span class="text-slate-200">${JSON.stringify(data)}</span>`);
+
+                if (data.type === 'session_created') {
+                    // Merge into any entry the REST response already created so we
+                    // don't drop fields SSE doesn't carry (cdp_port, headless, ...).
+                    const existing = sessions[data.session_id] || {};
+                    sessions[data.session_id] = {
+                        ...existing,
+                        session_id: data.session_id,
+                        url: data.url,
+                        browser: data.browser,
+                        pid: data.pid,
+                        cdp_port: data.cdp_port ?? existing.cdp_port,
+                        headless: data.headless ?? existing.headless,
+                        status: 'running'
+                    };
+                    renderSessions();
+                    selectSession(data.session_id);
+                } else if (data.type === 'session_update') {
+                    if (sessions[data.session_id]) {
+                        sessions[data.session_id].status = data.status;
+                        renderSessions();
+                    }
+                } else if (data.type === 'session_stopped') {
+                    if (sessions[data.session_id]) {
+                        sessions[data.session_id].status = 'stopped';
+                        renderSessions();
+                    }
+                } else if (data.type === 'session_cleaned') {
+                    delete sessions[data.session_id];
+                    if (selectedSessionId === data.session_id) {
+                        selectedSessionId = null;
+                    }
+                    renderSessions();
+                }
+            };
+
+            eventSource.onerror = (err) => {
+                statusText.innerText = 'Disconnected';
+                statusContainer.className = 'flex items-center gap-2 text-sm font-medium text-rose-600';
+            };
+        }
+
+        window.addEventListener('load', initSSE);
+    </script>
+</body>
+</html>

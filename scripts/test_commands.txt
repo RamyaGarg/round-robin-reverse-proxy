@@ -1,0 +1,38 @@
+# 75-Minute Interview Cheat Sheet (CURL Commands) - Browser Control Service
+
+# 1. Health Check
+curl http://localhost:8000/health
+
+# 2. Start a Browser Session (Chrome headless to a URL)
+curl -X POST "http://localhost:8000/start" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com", "browser": "chrome", "headless": true}'
+
+# 2b. Start Firefox (headful)
+curl -X POST "http://localhost:8000/start" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com", "browser": "firefox", "headless": false}'
+
+# 3. Get the Active Tab URL (use the session_id from step 2)
+curl "http://localhost:8000/geturl?session_id=abc123456789"
+
+# 4. Stop a Browser Session
+curl -X POST "http://localhost:8000/stop" \
+  -H "Content-Type: application/json" \
+  -d '{"session_id": "abc123456789"}'
+
+# 5. Cleanup (stop + delete temp profile dir)
+curl -X POST "http://localhost:8000/cleanup" \
+  -H "Content-Type: application/json" \
+  -d '{"session_id": "abc123456789"}'
+
+# 6. List All Sessions
+curl "http://localhost:8000/sessions"
+
+# 7. Test SSE Stream
+# Run this in a separate terminal to see live events
+curl -N http://localhost:8000/events
+
+# 8. Trigger an Error (Check Resilience)
+# Unknown session -> 404 ; not-running session -> 400 ; CDP down -> 409
+curl "http://localhost:8000/geturl?session_id=does-not-exist"
