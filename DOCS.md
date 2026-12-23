@@ -1,21 +1,25 @@
-# Stateless Browser Control Web Service - Documentation
+# Round-Robin Reverse Proxy - Documentation
 
-**Deployed URL**: https://retail-operations-ramya.onrender.com
-**Generated**: 2026-12-22 22:35:00 (updated after live deploy)
-**Repository**: RamyaGarg/Retail-Operations-Ramya
+**Repository**: RamyaGarg/round-robin-reverse-proxy
+**Branch**: `master`
+**Generated**: 2026-12-23 (Phase 5 - deploy & document)
+**Deployed URL**: _(pending - see [Deployment](#-deployment))_
 
 ---
 
 ## 🎯 Overview
 
-A stateless web service that launches Chrome/Firefox to a target URL **without Selenium/WebDriver**, using the Chrome DevTools Protocol (CDP) over WebSockets. REST endpoints manage the browser lifecycle; SSE provides live status updates; session data (cookies, profiles, temp dirs) is cleared after each stop/cleanup.
+A low-level reverse proxy that routes incoming traffic across multiple backend
+IPs/endpoints using **round-robin load balancing**. Each "pool" is a named set
+of backends bound to a URL path prefix; requests hitting that prefix are
+dispatched to the next backend in rotation, with bounded failover when a
+backend is unreachable.
 
-- **FastAPI** backend (single service, serves its own static UI)
-- **Chrome DevTools Protocol** — no Selenium, no WebDriver binaries
-- **Server-Sent Events (SSE)** for real-time session updates
+- **FastAPI** single service (serves the static console UI itself)
+- **Round-robin** per pool with `asyncio.Lock`; bounded failover (3 attempts)
+- **SSE** live console (`/events`) with `Last-Event-ID` replay
 - **Vanilla JS + Tailwind CDN** frontend (zero build step)
-- **In-memory session store** — fully stateless across restarts
-- **Cross-platform** process management (Windows `taskkill`, POSIX process groups)
+- **In-memory** persistence (`Dict`/`deque`) - stateless across restarts
 
 ---
 
@@ -23,15 +27,14 @@ A stateless web service that launches Chrome/Firefox to a target URL **without S
 
 | Feature | Description |
 |---------|-------------|
-| **Browser Launch** | `POST /start` launches Chrome or Firefox (headful or headless) to a target URL via CDP |
-| **Active URL Retrieval** | `GET /geturl` reads the current tab URL via `Page.getNavigationHistory` (falls back to `Runtime.evaluate`) |
-| **Graceful Stop** | `POST /stop` closes via CDP `Browser.close`, then cross-platform process-tree kill |
-| **Data Cleanup** | `POST /cleanup` stops the browser and deletes the per-session temp profile dir |
-| **Session List** | `GET /sessions` returns all in-memory sessions (Popen objects stripped) |
-| **Live SSE Console** | `GET /events` streams `session_created` / `session_update` / `session_stopped` / `session_cleaned` events |
-| **Crash Detection** | Background monitor flags crashed browsers and marks CDP-disconnected sessions |
-| **Health Check** | `GET /health` for load-balancer / smoke checks |
-| **Multi-Tab Sync** | All open UI tabs stay in sync via SSE |
+| **Round-robin LB** | Each request advances the pool cursor; traffic alternates across enabled backends |
+| **Path-prefix routing** | Pools bind to a `path_prefix`; the longest matching prefix wins |
+| **Bounded failover** | On network errors the proxy tries up to 3 backends (pick + 2 follow-ups); 5xx responses are *not* retried |
+| **Per-backend overrides** | Optional per-backend `path` rewrite and a pool-level `backend_prefix` rewrite |
+| **Response decoration** | `X-Proxy-Backend`, `X-Proxy-Latency-Ms`, `X-Proxy-Failed` headers on every proxied response |
+| **Live console** | Tailwind UI shows pools, backends, live traffic, and stats; stays in sync across tabs via SSE |
+| **SSE replay** | `/events` supports `Last-Event-ID`; new subscribers get the last 50 events |
+| **Health check** | `GET /health` for load-balancer / smoke checks |
 
 ---
 
@@ -39,14 +42,31 @@ A stateless web service that launches Chrome/Firefox to a target URL **without S
 
 | Method | Path | Request | Response |
 |--------|------|---------|----------|
-| `GET` | `/` | — | Tailwind UI (index.html) |
-| `GET` | `/health` | — | `{status, active_sessions, timestamp}` |
-| `GET` | `/events` | — | SSE stream (`text/event-stream`) |
-| `POST` | `/start` | `{url, browser: "chrome"\|"firefox", headless: bool}` | `{session_id, status, pid, cdp_port, message}` |
-| `GET` | `/geturl?session_id=...` | — | `{session_id, url, status}` (404 unknown, 400 not running, 409 CDP disconnected) |
-| `POST` | `/stop` | `{session_id}` | `{session_id, status: "stopped", message}` |
-| `POST` | `/cleanup` | `{session_id}` | `{session_id, status: "cleaned", message}` |
-| `GET` | `/sessions` | — | `{sessions: [SessionInfo]}` |
+| `GET` | `/` | - | Tailwind console UI |
+| `GET` | `/health` | - | `{status, uptime_s, pools}` |
+| `GET` | `/events` | - | SSE stream (`text/event-stream`) |
+| `POST` | `/api/pools` | `PoolCreate` | `201` + `PoolOut` (409 on duplicate prefix) |
+| `GET` | `/api/pools` | - | `{pools: [PoolOut]}` |
+| `GET` | `/api/pools/{id}` | - | `PoolOut` (404 unknown) |
+| `DELETE` | `/api/pools/{id}` | - | `204` (404 unknown) |
+| `POST` | `/api/pools/{id}/backends` | `BackendIn` | `201` + `BackendOut` (409 on dup host:port) |
+| `PATCH` | `/api/pools/{id}/backends/{idx}` | `BackendPatch` | `BackendOut` (404 unknown) |
+| `DELETE` | `/api/pools/{id}/backends/{idx}` | - | `204` (404 unknown) |
+| `POST` | `/api/pools/{id}/rotate` | - | `RotateResponse` (advance cursor once) |
+| `GET` | `/api/recent?limit=100` | - | `{requests: [RequestLogEntry]}` (newest first) |
+| `GET` | `/api/stats` | - | `StatsResponse` (totals, pools, backends, live) |
+| `*` | `/proxy/<path>` | any method | Proxied to matched pool; 503 no pool / no enabled backends, 502 all backends failed |
+
+`*` = GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS.
+
+### Error semantics (data plane)
+
+| Status | Meaning |
+|--------|---------|
+| `503` | No pool matches the path prefix, or the pool has no enabled backends |
+| `502` | All candidate backends failed (body: `{"error","failed":[...]}`) |
+| `404` | Pool / backend index not found (control plane) |
+| `409` | Duplicate pool prefix or duplicate backend host:port |
 
 ---
 
@@ -54,39 +74,43 @@ A stateless web service that launches Chrome/Firefox to a target URL **without S
 
 | Event | Payload |
 |-------|---------|
-| `session_created` | `{"type", "session_id", "url", "browser", "headless", "pid", "cdp_port"}` |
-| `session_update` | `{"type", "session_id", "status": "crashed"\|"disconnected", "message"}` |
-| `session_stopped` | `{"type", "session_id"}` |
-| `session_cleaned` | `{"type", "session_id"}` |
+| `request` | `{"type":"request", "method","path","pool","backend","status","latency_ms","ts"}` - broadcast on every proxied request |
+| `pool_changed` | `{"type":"pool_changed","action","pool_id"}` - on create/update/delete so all tabs refresh |
+
+Replay: a reconnecting client sends `Last-Event-ID`; the manager re-sends
+events with `id > Last-Event-ID` from a 200-event ring buffer. A brand-new
+subscriber receives the last 50 events.
 
 ---
 
 ## 🏗 Architecture
 
 ```
-┌─────────────┐  REST /start /stop /geturl /cleanup  ┌──────────────────┐
-│  Browser     │ ───────────────────────────────────▶ │  FastAPI         │
-│  (Client UI) │ ◀─────────────────────────────────── │  (Backend)      │
-└─────┬───────┘      SSE /events (live updates)      └──────┬─────────┘
-      │                                                     │
-      │  fetch URL / live table                              │ asyncio.Lock-guarded
-      ▼                                                     ▼
-┌─────────────┐  CDP WebSocket (Target.attachToTarget,      ┌─────────────┐
-│ Chrome /     │   Page.navigate, Page.getNavigationHistory) │ In-Memory  │
-│ Firefox      │ ◀─────────────────────────────────────────▶ │ Sessions   │
-│ (user-data-  │  Browser.close / taskkill / killpg          │ (Dict)     │
-│  dir per id) │                                             └─────────────┘
-└─────────────┘
+┌──────────────┐  POST /api/pools ...  ┌───────────────────────────┐
+│  Browser      │ ───────────────────▶  │  FastAPI (backend.main)   │
+│  console UI   │ ◀───────────────────  │                           │
+│  (static)     │  SSE /events + REST   │  ┌────────────────────┐  │
+└──────────────┘                       │  │ proxy.py            │  │
+                                       │  │  PoolState (per pool)│  │
+        ┌──────────────────────────────│  │  cursor + asyncio   │  │
+        │  round-robin pick            │  │  Lock, failover x3  │  │
+        ▼                              │  └─────────┬──────────┘  │
+┌──────────────┐                       │            │ httpx       │
+│  backend A    │  ◀───────────────────┼────────────┤ (shared)    │
+│  backend B    │                      │            ▼             │
+│  backend N    │                      └──────────────────────────┘
+└──────────────┘
 ```
 
-### CDP Flow (no Selenium)
+### Request flow (data plane)
 
-1. Launch Chrome with `--remote-debugging-port=0 --user-data-dir=<temp>/<session>` (or Firefox with `-start-debugger-server 6000`)
-2. Read assigned port from `DevToolsActivePort` file (Chrome) / confirm socket (Firefox)
-3. Fetch `webSocketDebuggerUrl` from `http://localhost:{port}/json/version`
-4. WS: `Target.getTargets` → `Target.attachToTarget` (flatten) → `Page.enable` → `Page.navigate`, waiting for `Page.loadEventFired`
-5. URL retrieval: `Page.getNavigationHistory` with `Runtime.evaluate("window.location.href")` fallback
-6. Teardown: `Browser.close` over CDP, then cross-platform process-tree kill, then `shutil.rmtree` of the temp profile
+1. Client hits `/proxy/<path>` (or any method under it).
+2. Longest matching pool prefix selects the pool; `backend_prefix` rewrites the path.
+3. Round-robin picks a candidate (bounded to 3 attempts, deduped); network
+   errors fail over, 5xx responses are returned as-is.
+4. Hop-by-hop headers are stripped; `Host` is rewritten; `content-encoding`
+   is dropped from the response so the body is not mis-decoded downstream.
+5. Success logs to the ring buffer + SSE `request` broadcast.
 
 ---
 
@@ -95,21 +119,18 @@ A stateless web service that launches Chrome/Firefox to a target URL **without S
 ```bash
 pip install -r requirements.txt
 
-# Start server (auto-detects PORT, defaults 8000)
+# Start two demo backends (echo server) on :9101 and :9102
+python -m backend.demo_backend 9101 &
+python -m backend.demo_backend 9102 &
+
+# Start the proxy (auto-detects PORT, defaults 8000)
 python -m backend.main
 
 # Open http://localhost:8000
 ```
 
-### Docker (build context = repo root, app code in `starter-repo/`)
-
-```bash
-cd <repo-root>
-docker build -t browser-control-service .
-docker run --rm -p 8000:8000 browser-control-service   # or -p $PORT:8000
-```
-
-The image ships Chrome and Firefox, so `/start` works out of the box.
+> `PORT` env var is honored (default 8000). If 8000 is taken, run with
+> `PORT=8100 python -m backend.main`.
 
 ---
 
@@ -119,36 +140,41 @@ The image ships Chrome and Firefox, so `/start` works out of the box.
 # Manual verification (see scripts/test_commands.txt)
 curl http://localhost:8000/health
 
-# Playwright E2E suite (server must be running on :8000)
-python -m pytest tests/e2e/test_browser_service.py -v
+# Playwright E2E suite (7 tests)
+playwright install
+python -m pytest tests/e2e/ -v
 ```
 
-Covers: health endpoint, full browser lifecycle (start → geturl → stop → cleanup), and the frontend UI flow with live SSE updates.
+Covers: round-robin alternation, failover reporting of a dead backend, 503 on
+unknown prefix, stats/recent, UI-driven pool creation with live traffic,
+multi-tab pool sync, and SSE reconnect replay.
 
 ---
 
 ## 📦 Deployment
 
-### Render (recommended — Docker blueprint)
-1. Render dashboard → **New Web Service** → GitHub source `RamyaGarg/Retail-Operations-Ramya` (branch `main`) → deploy via **Blueprint** (reads the repo-root `render.yaml`) or **Dockerfile**
-2. The service (created as `Retail-Operations-Ramya`) builds the repo-root `Dockerfile` (Python 3.11 + Chrome + Firefox), health-checks `/health`, and **auto-deploys on every push to `main`**
-3. **Live: https://retail-operations-ramya.onrender.com** — validated end-to-end on 2026-12-22: `/health` 200, full CDP cycle `/start` → `/geturl` → `/stop` → `/cleanup` all passed against the deployed service
+### Render (recommended - Python blueprint)
 
-> The Docker runtime is required: Render's stock Python image has no Chrome/Firefox, so a python-runtime service could not launch browsers. The included `Dockerfile` bundles both. **Headless Chrome is the reliable path inside a container** (validated end-to-end); Firefox's remote-debugger port is unreliable in headless container environments, so prefer `"browser": "chrome"`.
+The repo ships a `render.yaml` blueprint at the root:
+
+1. Render dashboard → **New** → **Blueprint** → connect `RamyaGarg/round-robin-reverse-proxy` (branch `master`) → **New Instance**
+2. The blueprint reads `render.yaml`: Python runtime, `pip install -r requirements.txt`, start `python -m backend.main`, health-checks `/health`, and **auto-deploys on every push to `master`**
+3. `PORT` is set automatically by the platform (see `envVars` in `render.yaml`)
+
+> This is a pure-Web service (no browser launch), so Render's stock
+> **Python runtime** works - no Docker image required.
 
 ### Railway
-1. Connect the GitHub repo to Railway — it builds the root `Dockerfile` automatically (Dockerfile detection takes priority over the `Procfile`)
-2. Auto-deploys on push to `main`
 
-> If you prefer the plain-Python path on Railway, set the root directory to `starter-repo/` so the `Procfile` is detected — but a browser only launches if the host image provides one.
+1. Connect the GitHub repo to Railway - it builds via the `Procfile`
+   (`web: python -m backend.main`) and auto-detects the port
+2. Auto-deploys on push to `master`
 
 ### Environment Variables
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `8000` | Port to bind (auto-set by platform) |
-| `NO_BROWSER_SANDBOX` | unset | Set to `1` (as in the `Dockerfile`) to disable browser sandboxes — required in unprivileged containers like Render's |
-
-> Note: the Docker image bundles Chrome + Firefox (with all shared libraries), so `/start` works out of the box. A stock platform image (e.g. Render's Python runtime) has no browsers — use the provided `Dockerfile` instead.
 
 ---
 
@@ -156,27 +182,31 @@ Covers: health endpoint, full browser lifecycle (start → geturl → stop → c
 
 ```
 repo root/
-├── Dockerfile           # Python 3.11 + Chrome + Firefox image (build context = repo root)
-├── .dockerignore
-├── render.yaml          # Render blueprint (Docker runtime) — must live at the repo root
-└── starter-repo/
-    ├── backend/
-    │   ├── main.py          # FastAPI app (entry: python -m backend.main)
-    │   ├── utils.py         # SSEManager, retry helpers
-    │   └── models.py        # Pydantic request/response schemas
-    ├── static/
-    │   └── index.html       # Tailwind UI (control panel, live table, SSE console)
-    ├── tests/
-    │   └── e2e/
-    │       └── test_browser_service.py   # Playwright E2E tests
-    ├── scripts/
-    │   ├── test_commands.txt # Manual curl verification
-    │   ├── code_review.py
-    │   └── deploy.py
-    ├── CLAUDE.md            # 6-phase workflow
-    ├── requirements.txt     # Python deps
-    ├── Procfile             # Start command
-    └── README.md            # Quick start
+├── render.yaml          # Render blueprint (Python runtime, health /health)
+├── Procfile            # web: python -m backend.main (Railway / PORT auto-detect)
+├── pytest.ini          # pytest-asyncio loop scope config
+├── requirements.txt    # fastapi, uvicorn, pydantic, httpx + test deps
+├── backend/
+│   ├── main.py         # FastAPI app (entry: python -m backend.main), REST + SSE + data plane
+│   ├── proxy.py        # round-robin LB, pools, failover, header stripping
+│   ├── models.py       # Pydantic request/response schemas
+│   ├── utils.py        # SSEManager (replay ring buffer), shared client helpers
+│   ├── demo_backend.py # echo server for local testing (python -m backend.demo_backend <port>)
+│   └── __init__.py
+├── static/
+│   └── index.html      # Tailwind console UI (pools, backends, traffic, SSE)
+├── tests/
+│   └── e2e/
+│       ├── conftest.py # fixtures: proxy + demo backends on 8200/9201/9202
+│       └── test_proxy_flow.py  # 7 Playwright E2E tests
+├── scripts/
+│   ├── test_commands.txt # manual curl walkthrough
+│   ├── code_review.py
+│   ├── setup_project.py
+│   └── deploy.py
+├── CLAUDE.md           # 6-phase workflow
+├── DOCS.md             # this file
+└── README.md           # quick start
 ```
 
 ---

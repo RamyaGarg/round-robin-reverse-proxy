@@ -1,0 +1,18 @@
+# Render Blueprint - deploy from Render dashboard:
+#   render.com > New > Blueprint > select this repo > New Instance
+# Connects repo on master; auto-deploys on every push.
+services:
+  - type: web
+    name: round-robin-reverse-proxy
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m backend.main
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11"
+      - key: PORT
+        autoSetPort: true
