@@ -3,405 +3,358 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Stateless Browser Control</title>
+    <title>Round-Robin Reverse Proxy</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .toast { animation: slide-in .2s ease-out; }
+        @keyframes slide-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
     <header class="bg-white border-b border-slate-200 px-8 py-4 flex justify-between items-center shadow-sm">
-        <h1 class="text-xl font-bold tracking-tight text-slate-800" data-testid="app-title">Stateless Browser Control</h1>
-        <div id="connection-status" class="flex items-center gap-2 text-sm font-medium text-amber-600" data-testid="sse-status">
+        <div class="flex items-center gap-3">
+            <div class="h-9 w-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">⇄</div>
+            <div>
+                <h1 class="text-lg font-bold tracking-tight text-slate-800" data-testid="app-title">Round-Robin Reverse Proxy</h1>
+                <p class="text-xs text-slate-500">Manage backend pools · watch live traffic · fail over on dead peers</p>
+            </div>
+        </div>
+        <div id="sse-status" class="flex items-center gap-2 text-sm font-medium text-amber-600" data-testid="sse-status">
             <span class="h-2.5 w-2.5 rounded-full bg-current animate-pulse"></span>
-            <span id="status-text" data-testid="status-text">Connecting...</span>
+            <span id="sse-status-text" data-testid="sse-status-text">Connecting…</span>
         </div>
     </header>
 
-    <main class="max-w-6xl mx-auto p-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <!-- Control Panel -->
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-6 lg:col-span-1">
-            <div class="space-y-4">
-                <h2 class="text-lg font-semibold text-slate-800">Start Browser Session</h2>
-                <form id="start-form" data-testid="webhook-form" class="space-y-4">
+    <main class="max-w-7xl mx-auto p-6 grid grid-cols-1 xl:grid-cols-5 gap-6">
+        <!-- ===================== Left: pools ===================== -->
+        <section class="xl:col-span-3 space-y-6">
+            <!-- stats cards -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Total requests</p>
+                    <p id="stat-total" class="text-2xl font-bold text-slate-800 mt-1" data-testid="stat-total">–</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Pools</p>
+                    <p id="stat-pools" class="text-2xl font-bold text-slate-800 mt-1" data-testid="stat-pools">–</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Backends</p>
+                    <p id="stat-backends" class="text-2xl font-bold text-slate-800 mt-1" data-testid="stat-backends">–</p>
+                </div>
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Live</p>
+                    <p id="stat-live" class="text-2xl font-bold mt-1 text-indigo-600" data-testid="stat-live">idle</p>
+                </div>
+            </div>
+
+            <!-- create pool form -->
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5" data-testid="create-pool-card">
+                <h2 class="text-base font-semibold text-slate-800 mb-3">New pool</h2>
+                <form id="pool-form" class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Target URL</label>
-                        <input type="url" id="target-url" value="https://example.com" required
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Name</label>
+                        <input id="pool-name" type="text" placeholder="demo" required
                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                               data-testid="target-url">
+                               data-testid="pool-name">
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Browser</label>
-                        <select id="browser-select" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                data-testid="browser-select">
-                            <option value="chrome">Chrome</option>
-                            <option value="firefox">Firefox</option>
-                        </select>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Path prefix</label>
+                        <input id="pool-path-prefix" type="text" placeholder="/proxy/api" required
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                               data-testid="pool-path-prefix">
                     </div>
-                    <div class="flex items-center gap-2">
-                        <input type="checkbox" id="headless-check" checked class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                               data-testid="headless-check">
-                        <label for="headless-check" class="text-sm text-slate-700">Headless mode</label>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Backend prefix <span class="normal-case text-slate-400">(rewrite, optional)</span></label>
+                        <input id="pool-backend-prefix" type="text" placeholder="/v1"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                               data-testid="pool-backend-prefix">
                     </div>
-                    <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded-lg transition-colors shadow-sm"
-                            data-testid="submit-btn">
-                        Launch Browser
-                    </button>
+                    <div class="flex items-end">
+                        <label class="flex items-center gap-2 text-sm text-slate-600">
+                            <input id="pool-failover" type="checkbox" checked
+                                   class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                   data-testid="pool-failover">
+                            Failover to next backend on network errors
+                        </label>
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Backends</label>
+                        <div id="backend-rows" class="space-y-2"></div>
+                        <button type="button" id="add-backend-row"
+                                class="mt-2 text-xs font-medium text-indigo-600 hover:text-indigo-800">+ Add backend</button>
+                    </div>
+                    <div class="md:col-span-2">
+                        <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold py-2.5 rounded-lg transition"
+                                data-testid="create-pool-btn">Create pool</button>
+                    </div>
                 </form>
             </div>
 
-            <div class="border-t border-slate-200 pt-6 space-y-4">
-                <h2 class="text-lg font-semibold text-slate-800">Session Actions</h2>
-                <div id="session-actions" data-testid="session-actions" class="space-y-2">
-                    <p class="text-sm text-slate-500 italic">Select a session from the list</p>
-                </div>
+            <!-- pools -->
+            <div>
+                <h2 class="text-base font-semibold text-slate-800 mb-3">Pools <span id="pool-count" class="text-slate-400 font-normal" data-testid="pool-count"></span></h2>
+                <div id="pool-list" class="space-y-4" data-testid="pool-list"></div>
+                <p id="no-pools" class="text-sm text-slate-400 hidden" data-testid="no-pools">No pools yet — create one above to start routing traffic.</p>
             </div>
-        </div>
+        </section>
 
-        <!-- Sessions List & Live Console -->
-        <div class="space-y-6 lg:col-span-2">
-            <!-- Active Sessions -->
-            <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden" data-testid="sessions-table">
-                <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
-                    <h2 class="text-lg font-semibold text-slate-800">Active Sessions</h2>
-                    <span id="session-count" class="text-xs bg-indigo-100 text-indigo-700 font-semibold px-2.5 py-1 rounded-full" data-testid="session-count">0 Sessions</span>
+        <!-- ===================== Right: live traffic ===================== -->
+        <section class="xl:col-span-2 space-y-6">
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+                <div class="flex justify-between items-center mb-3">
+                    <h2 class="text-base font-semibold text-slate-800">Live traffic</h2>
+                    <button id="clear-traffic" class="text-xs font-medium text-slate-400 hover:text-slate-600" data-testid="clear-traffic">Clear</button>
                 </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left border-collapse">
+                <div class="overflow-x-auto -m-5 p-5">
+                    <table class="w-full text-xs">
                         <thead>
-                            <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 text-xs font-semibold uppercase">
-                                <th class="px-6 py-3">Session ID</th>
-                                <th class="px-6 py-3">Browser</th>
-                                <th class="px-6 py-3">Target URL</th>
-                                <th class="px-6 py-3">Status</th>
-                                <th class="px-6 py-3">PID</th>
-                                <th class="px-6 py-3">Actions</th>
+                            <tr class="text-left text-slate-400 uppercase tracking-wider">
+                                <th class="pb-2">Method</th>
+                                <th class="pb-2">Path</th>
+                                <th class="pb-2">Backend</th>
+                                <th class="pb-2 text-right">Status</th>
+                                <th class="pb-2 text-right">Ms</th>
                             </tr>
                         </thead>
-                        <tbody id="sessions-table-body" class="divide-y divide-slate-200 text-sm" data-testid="jobs-table-body">
-                            <tr>
-                                <td colspan="6" class="px-6 py-8 text-center text-slate-400 italic">No browser sessions active.</td>
-                            </tr>
-                        </tbody>
+                        <tbody id="traffic-body" class="divide-y divide-slate-100" data-testid="traffic-body"></tbody>
                     </table>
+                    <p id="traffic-empty" class="text-sm text-slate-400 py-2" data-testid="traffic-empty">Waiting for requests on /proxy/** …</p>
                 </div>
             </div>
 
-            <!-- Get URL Result -->
-            <div id="url-result" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden hidden" data-testid="url-result">
-                <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
-                    <h2 class="text-lg font-semibold text-slate-800">Active Tab URL</h2>
-                    <button id="close-url-result" class="text-slate-400 hover:text-slate-600" data-testid="close-url-result">×</button>
-                </div>
-                <div class="p-6">
-                    <div id="url-display" class="font-mono text-sm bg-slate-50 p-4 rounded-lg border border-slate-200 break-all" data-testid="url-display"></div>
-                </div>
+            <div class="bg-slate-900 text-slate-300 rounded-xl p-5 text-xs leading-relaxed">
+                <h2 class="text-sm font-semibold text-white mb-2">Quick try</h2>
+                <p class="mb-2">With a pool prefix <code class="text-indigo-300">/proxy/api</code> and backend prefix <code class="text-indigo-300">/v1</code>:</p>
+                <pre class="bg-slate-800 rounded-lg p-3 overflow-x-auto text-slate-200">curl -i "http://localhost:8000/proxy/api/items"
+# → X-Proxy-Backend: 127.0.0.1:9101</pre>
             </div>
-
-            <!-- Live Stream Console -->
-            <div class="bg-slate-900 rounded-xl overflow-hidden border border-slate-800 shadow-xl" data-testid="sse-console">
-                <div class="bg-slate-800 px-4 py-2.5 flex justify-between items-center text-slate-300 text-xs font-mono">
-                    <span>LIVE SERVER-SENT EVENTS (SSE)</span>
-                    <button id="clear-logs" class="hover:text-white transition-colors" data-testid="clear-logs">Clear</button>
-                </div>
-                <div id="log-display" class="p-4 font-mono text-xs space-y-1 h-48 overflow-y-auto text-slate-400" data-testid="event-log">
-                    <div class="text-indigo-400">> Initializing SSE stream listener...</div>
-                </div>
-            </div>
-        </div>
+        </section>
     </main>
 
+    <div id="toasts" class="fixed bottom-4 right-4 space-y-2 z-50"></div>
+
     <script>
-        const logDisplay = document.getElementById('log-display');
-        const statusText = document.getElementById('status-text');
-        const statusContainer = document.getElementById('connection-status');
-        const sessionsTableBody = document.getElementById('sessions-table-body');
-        const sessionCount = document.getElementById('session-count');
-        const urlResult = document.getElementById('url-result');
-        const urlDisplay = document.getElementById('url-display');
-        const closeUrlResult = document.getElementById('close-url-result');
-        const sessionActions = document.getElementById('session-actions');
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    let pools = [];
+    let sse = null;
 
-        let sessions = {};
-        let selectedSessionId = null;
+    // ---------- helpers ----------
+    async function api(path, opts = {}) {
+        const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+        if (res.status === 204) return null;
+        const body = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(body?.detail ? JSON.stringify(body.detail) : `HTTP ${res.status}`);
+        return body;
+    }
 
-        function addLog(message) {
-            const div = document.createElement('div');
-            const time = new Date().toLocaleTimeString();
-            div.innerHTML = `<span class="text-slate-600">[${time}]</span> ${message}`;
-            logDisplay.appendChild(div);
-            logDisplay.scrollTop = logDisplay.scrollHeight;
-        }
+    function toast(msg, ok = true) {
+        const el = document.createElement("div");
+        el.className = `toast px-4 py-2.5 rounded-lg text-sm font-medium shadow-lg text-white ${ok ? "bg-emerald-600" : "bg-rose-600"}`;
+        el.textContent = msg;
+        $("toasts").appendChild(el);
+        setTimeout(() => el.remove(), 3500);
+    }
 
-        function getStatusBadge(status) {
-            const badges = {
-                'starting': 'bg-blue-100 text-blue-700',
-                'running': 'bg-emerald-100 text-emerald-700',
-                'stopped': 'bg-slate-100 text-slate-700',
-                'crashed': 'bg-rose-100 text-rose-700',
-                'cleaned': 'bg-amber-100 text-amber-700',
-            };
-            return badges[status] || 'bg-slate-100 text-slate-700';
-        }
+    // ---------- backend rows in the create form ----------
+    function addBackendRow(host = "127.0.0.1", port = "9101") {
+        const row = document.createElement("div");
+        row.className = "backend-row flex gap-2 items-center";
+        row.innerHTML = `
+            <input type="text" value="${esc(host)}" placeholder="host" class="grow px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <input type="number" value="${esc(port)}" min="1" max="65535" class="w-24 px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <button type="button" class="text-slate-400 hover:text-rose-500 text-base" title="Remove">×</button>`;
+        row.lastElementChild.onclick = () => row.remove();
+        $("backend-rows").appendChild(row);
+    }
+    addBackendRow(); addBackendRow("127.0.0.1", "9102");
+    $("add-backend-row").onclick = () => addBackendRow("127.0.0.1", "9103");
 
-        function renderSessions() {
-            const keys = Object.keys(sessions);
-            sessionCount.innerText = `${keys.length} Session${keys.length !== 1 ? 's' : ''}`;
-
-            if (keys.length === 0) {
-                sessionsTableBody.innerHTML = `<tr><td colspan="6" class="px-6 py-8 text-center text-slate-400 italic">No browser sessions active.</td></tr>`;
-                sessionActions.innerHTML = `<p class="text-sm text-slate-500 italic">Select a session from the list</p>`;
-                return;
-            }
-
-            sessionsTableBody.innerHTML = keys.map(id => {
-                const session = sessions[id];
-                const badgeColor = getStatusBadge(session.status);
-
-                return `
-                    <tr class="hover:bg-slate-50 transition-colors ${selectedSessionId === id ? 'bg-indigo-50' : ''}" data-session-id="${id}" data-testid="job-row">
-                        <td class="px-6 py-4 font-mono text-xs text-slate-600" data-testid="job-id">${id}</td>
-                        <td class="px-6 py-4 capitalize" data-testid="job-browser">${session.browser}</td>
-                        <td class="px-6 py-4 truncate max-w-xs text-slate-800" data-testid="job-url">${session.url}</td>
-                        <td class="px-6 py-4"><span class="px-2.5 py-1 rounded-full text-xs font-medium uppercase ${badgeColor}" data-testid="job-status">${session.status}</span></td>
-                        <td class="px-6 py-4 font-mono text-xs" data-testid="job-pid">${session.pid || 'N/A'}</td>
-                        <td class="px-6 py-4">
-                            <div class="flex gap-1">
-                                <button class="get-url-btn px-2 py-1 text-xs bg-indigo-100 text-indigo-700 rounded hover:bg-indigo-200 transition" data-session-id="${id}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="get-url-btn">Get URL</button>
-                                <button class="stop-btn px-2 py-1 text-xs bg-amber-100 text-amber-700 rounded hover:bg-amber-200 transition" data-session-id="${id}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="stop-btn">Stop</button>
-                                <button class="cleanup-btn px-2 py-1 text-xs bg-rose-100 text-rose-700 rounded hover:bg-rose-200 transition" data-session-id="${id}" data-testid="cleanup-btn">Cleanup</button>
-                            </div>
-                        </td>
-                    </tr>
-                `;
-            }).join('');
-
-            // Add click handlers for row selection
-            document.querySelectorAll('#sessions-table-body tr[data-session-id]').forEach(row => {
-                row.addEventListener('click', (e) => {
-                    if (e.target.tagName === 'BUTTON') return;
-                    selectSession(row.dataset.sessionId);
-                });
+    // ---------- pool form ----------
+    $("pool-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const backends = [...document.querySelectorAll("#backend-rows .backend-row")].map(r => ({
+            host: r.children[0].value.trim(), port: Number(r.children[1].value),
+        })).filter(b => b.host && b.port);
+        if (!backends.length) return toast("Add at least one backend", false);
+        try {
+            await api("/api/pools", {
+                method: "POST",
+                body: JSON.stringify({
+                    name: $("pool-name").value.trim() || "pool",
+                    path_prefix: $("pool-path-prefix").value.trim(),
+                    backend_prefix: $("pool-backend-prefix").value.trim() || "",
+                    failover: $("pool-failover").checked,
+                    backends,
+                }),
             });
+            toast("Pool created");
+            $("pool-name").value = ""; $("pool-path-prefix").value = ""; $("pool-backend-prefix").value = "";
+            await loadPools();
+        } catch (err) { toast(`Create failed: ${err.message}`, false); }
+    };
 
-            // Add button handlers
-            document.querySelectorAll('.get-url-btn').forEach(btn => {
-                btn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    getUrl(e.target.dataset.sessionId);
-                });
-            });
-            document.querySelectorAll('.stop-btn').forEach(btn => {
-                btn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    stopSession(e.target.dataset.sessionId);
-                });
-            });
-            document.querySelectorAll('.cleanup-btn').forEach(btn => {
-                btn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    cleanupSession(e.target.dataset.sessionId);
-                });
-            });
-        }
+    // ---------- pools rendering ----------
+    function backendRowHtml(p, b) {
+        const statusBadge = b.last_status == null ? "" :
+            (b.last_status >= 400 ? `<span class="text-rose-500">${esc(b.last_status)}</span>` : `<span class="text-emerald-600">${esc(b.last_status)}</span>`);
+        return `
+        <tr data-bi="${b.index}" class="bg-slate-50">
+            <td class="py-2 px-3 font-mono text-xs">${esc(b.host)}:<span>${esc(b.port)}</span></td>
+            <td class="py-2 px-3 font-mono text-xs text-slate-400">${esc(b.path) || "—"}</td>
+            <td class="py-2 px-3 text-xs">${esc(b.hits)} hits · <span class="${b.errors ? "text-rose-500" : "text-slate-400"}">${esc(b.errors)} err</span> ${statusBadge}</td>
+            <td class="py-2 px-3 text-xs text-slate-400">${b.last_latency_ms != null ? esc(b.last_latency_ms) + " ms" : "—"}</td>
+            <td class="py-2 px-3 text-right space-x-2">
+                <button data-act="toggle" data-pool="${esc(p.id)}" data-idx="${b.index}"
+                    class="text-xs font-medium ${b.enabled ? "text-emerald-600 hover:text-emerald-800" : "text-slate-400 hover:text-slate-600"}">${b.enabled ? "enabled" : "disabled"}</button>
+                <button data-act="del" data-pool="${esc(p.id)}" data-idx="${b.index}"
+                    class="text-xs font-medium text-slate-400 hover:text-rose-500">remove</button>
+            </td>
+        </tr>`;
+    }
 
-        function selectSession(sessionId) {
-            selectedSessionId = sessionId;
-            const session = sessions[sessionId];
-
-            document.querySelectorAll('#sessions-table-body tr').forEach(row => {
-                row.classList.toggle('bg-indigo-50', row.dataset.sessionId === sessionId);
-            });
-
-            sessionActions.innerHTML = `
-                <div class="space-y-2" data-testid="session-actions-panel">
-                    <p class="text-xs text-slate-500 font-mono" data-testid="selected-session-id">${sessionId}</p>
-                    <button class="get-url-btn w-full px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm rounded-lg transition ${session.status !== 'running' ? 'opacity-50 cursor-not-allowed' : ''}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="get-url-btn-main">
-                        Get Active Tab URL
-                    </button>
-                    <button class="stop-btn w-full px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm rounded-lg transition ${session.status !== 'running' ? 'opacity-50 cursor-not-allowed' : ''}" ${session.status !== 'running' ? 'disabled' : ''} data-testid="stop-btn-main">
-                        Stop Browser
-                    </button>
-                    <button class="cleanup-btn w-full px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm rounded-lg transition" data-testid="cleanup-btn-main">
-                        Cleanup Session Data
-                    </button>
+    function poolCardHtml(p) {
+        return `
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 pool-card" data-pool-id="${esc(p.id)}">
+            <div class="flex justify-between items-start mb-3">
+                <div>
+                    <h3 class="text-sm font-bold text-slate-800">${esc(p.name)}
+                        <span class="ml-2 text-xs font-normal text-slate-400">${esc(p.id)}</span></h3>
+                    <p class="text-xs text-slate-500 font-mono mt-1">
+                        ${esc(p.path_prefix)} <span class="text-slate-300">→</span> ${esc(p.backend_prefix) || "/"}
+                        <span class="ml-2 inline-block px-1.5 py-0.5 rounded ${p.failover ? "bg-indigo-50 text-indigo-600" : "bg-slate-100 text-slate-500"}">${p.failover ? "failover" : "no failover"}</span>
+                        <span class="ml-1 text-slate-400">cursor ${esc(p.cursor)}</span>
+                    </p>
                 </div>
-            `;
+                <div class="flex gap-2">
+                    <button data-act="rotate" data-pool="${esc(p.id)}" class="text-xs font-medium text-indigo-600 hover:text-indigo-800">rotate</button>
+                    <button data-act="addb" data-pool="${esc(p.id)}" class="text-xs font-medium text-slate-500 hover:text-slate-700">+ backend</button>
+                    <button data-act="delpool" data-pool="${esc(p.id)}" class="text-xs font-medium text-slate-400 hover:text-rose-500">delete</button>
+                </div>
+            </div>
+            <div class="hidden addb-form flex gap-2 items-center bg-indigo-50/50 rounded-lg p-2 mb-2">
+                <input data-f="host" placeholder="host" value="127.0.0.1" class="grow px-2 py-1.5 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                <input data-f="port" type="number" placeholder="port" value="9103" min="1" max="65535" class="w-20 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                <button data-act="addb-save" data-pool="${esc(p.id)}" class="text-xs font-semibold text-indigo-600">add</button>
+            </div>
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                    <th class="py-1.5 px-3">Host</th><th class="py-1.5 px-3">Path</th>
+                    <th class="py-1.5 px-3">Health</th><th class="py-1.5 px-3">Latency</th><th class="py-1.5 px-3"></th>
+                </tr></thead>
+                <tbody>${p.backends.map(b => backendRowHtml(p, b)).join("")}</tbody>
+            </table>
+        </div>`;
+    }
 
-            sessionActions.querySelector('.get-url-btn')?.addEventListener('click', () => getUrl(sessionId));
-            sessionActions.querySelector('.stop-btn')?.addEventListener('click', () => stopSession(sessionId));
-            sessionActions.querySelector('.cleanup-btn')?.addEventListener('click', () => cleanupSession(sessionId));
-        }
+    async function loadPools() {
+        try {
+            pools = await api("/api/pools");
+            $("pool-list").innerHTML = pools.map(poolCardHtml).join("");
+            $("no-pools").classList.toggle("hidden", pools.length > 0);
+            $("pool-count").textContent = pools.length ? `(${pools.length})` : "";
+        } catch (err) { toast(`Failed to load pools: ${err.message}`, false); }
+    }
 
-        async function startBrowser() {
-            const targetUrl = document.getElementById('target-url').value;
-            const browser = document.getElementById('browser-select').value;
-            const headless = document.getElementById('headless-check').checked;
-
-            addLog(`Launching <span class="text-indigo-400">${browser}</span> with URL: <span class="text-indigo-400">${targetUrl}</span> (headless: ${headless})...`);
-
-            try {
-                const res = await fetch('/start', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url: targetUrl, browser, headless })
+    $("pool-list").onclick = async (e) => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        const act = btn.dataset.act, poolId = btn.dataset.pool;
+        const pool = pools.find(p => p.id === poolId);
+        try {
+            if (act === "rotate") {
+                const r = await api(`/api/pools/${poolId}/rotate`, { method: "POST" });
+                toast(`Rotated — cursor now ${r.cursor_after}`);
+                await loadPools();
+            } else if (act === "toggle") {
+                const b = pool.backends[Number(btn.dataset.idx)];
+                await api(`/api/pools/${poolId}/backends/${btn.dataset.idx}`,
+                          { method: "PATCH", body: JSON.stringify({ enabled: !b.enabled }) });
+                toast(b.enabled ? "Backend disabled" : "Backend enabled");
+                await loadPools();
+            } else if (act === "del") {
+                await api(`/api/pools/${poolId}/backends/${btn.dataset.idx}`, { method: "DELETE" });
+                toast("Backend removed");
+                await loadPools();
+            } else if (act === "addb") {
+                btn.closest(".pool-card").querySelector(".addb-form").classList.toggle("hidden");
+            } else if (act === "addb-save") {
+                const form = btn.closest(".addb-form");
+                await api(`/api/pools/${poolId}/backends`, {
+                    method: "POST",
+                    body: JSON.stringify({ host: form.querySelector('[data-f=host]').value.trim(), port: Number(form.querySelector('[data-f=port]').value) }),
                 });
-                const data = await res.json();
-
-                if (!res.ok) {
-                    throw new Error(data.detail || 'Failed to start browser');
-                }
-
-                sessions[data.session_id] = {
-                    ...data,
-                    url: targetUrl,
-                    browser,
-                    headless
-                };
-                renderSessions();
-                selectSession(data.session_id);
-                addLog(`<span class="text-emerald-400">Browser started: ${data.session_id} (PID: ${data.pid}, CDP: ${data.cdp_port})</span>`);
-            } catch (err) {
-                addLog(`<span class="text-rose-400">Failed to start browser: ${err.message}</span>`);
+                toast("Backend added");
+                await loadPools();
+            } else if (act === "delpool") {
+                if (!confirm(`Delete pool "${pool?.name}" and all its backends?`)) return;
+                await api(`/api/pools/${poolId}`, { method: "DELETE" });
+                toast("Pool deleted");
+                await loadPools();
             }
-        }
+        } catch (err) { toast(`Failed: ${err.message}`, false); }
+    };
 
-        async function getUrl(sessionId) {
-            addLog(`Fetching active tab URL for <span class="text-indigo-400">${sessionId}</span>...`);
+    // ---------- stats ----------
+    async function loadStats() {
+        try {
+            const s = await api("/api/stats");
+            $("stat-total").textContent = s.total_requests;
+            $("stat-pools").textContent = Object.keys(s.by_pool).length;
+            $("stat-backends").textContent = Object.keys(s.by_backend).length;
+        } catch { /* stats are best-effort */ }
+    }
+    setInterval(loadStats, 5000);
 
-            try {
-                const res = await fetch(`/geturl?session_id=${sessionId}`);
-                const data = await res.json();
+    // ---------- live traffic (SSE) ----------
+    function trafficRow(evt) {
+        const tr = document.createElement("tr");
+        const methodCls = evt.method === "GET" ? "text-emerald-600" : "text-indigo-600";
+        const statusCls = evt.status >= 400 ? "text-rose-500 font-bold" : "text-slate-700";
+        tr.innerHTML = `
+            <td class="py-1.5 font-semibold ${methodCls}">${esc(evt.method)}</td>
+            <td class="py-1.5 font-mono text-slate-600 max-w-[10rem] truncate">${esc(evt.path)}</td>
+            <td class="py-1.5 font-mono text-slate-500">${esc((evt.backend || "").replace(/^https?:\/\//, "")) || "—"}</td>
+            <td class="py-1.5 text-right ${statusCls}">${esc(evt.status)}${evt.failed_backends?.length ? ` <span class="text-rose-400" title="${esc(evt.failed_backends.join("; "))}">⚠</span>` : ""}</td>
+            <td class="py-1.5 text-right text-slate-400">${Math.round(evt.latency_ms ?? 0)}</td>`;
+        return tr;
+    }
 
-                if (!res.ok) {
-                    throw new Error(data.detail || 'Failed to get URL');
-                }
+    function prependTraffic(evt) {
+        const body = $("traffic-body");
+        $("traffic-empty")?.classList.add("hidden");
+        body.prepend(trafficRow(evt));
+        while (body.children.length > 50) body.lastElementChild.remove();
+        $("stat-live").textContent = "active";
+        clearTimeout(prependTraffic._t);
+        prependTraffic._t = setTimeout(() => { $("stat-live").textContent = "idle"; }, 3000);
+    }
 
-                urlDisplay.innerText = data.url;
-                urlResult.classList.remove('hidden');
-                addLog(`<span class="text-emerald-400">Active URL: ${data.url}</span>`);
-            } catch (err) {
-                addLog(`<span class="text-rose-400">Failed to get URL: ${err.message}</span>`);
+    function connectSSE() {
+        sse = new EventSource("/events");
+        sse.onopen = () => {
+            $("sse-status").className = "flex items-center gap-2 text-sm font-medium text-emerald-600";
+            $("sse-status-text").textContent = "Live";
+        };
+        sse.onerror = () => {
+            $("sse-status").className = "flex items-center gap-2 text-sm font-medium text-rose-500";
+            $("sse-status-text").textContent = "Reconnecting…";
+        };
+        sse.onmessage = (m) => {
+            const evt = JSON.parse(m.data);
+            if (evt.type === "request") {
+                prependTraffic(evt);
+                loadStats();
+            } else if (evt.type === "pool_changed") {
+                loadPools();
             }
-        }
+        };
+    }
+    $("clear-traffic").onclick = () => { $("traffic-body").innerHTML = ""; $("traffic-empty").classList.remove("hidden"); };
 
-        async function stopSession(sessionId) {
-            addLog(`Stopping browser session <span class="text-indigo-400">${sessionId}</span>...`);
-
-            try {
-                const res = await fetch('/stop', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: sessionId })
-                });
-                const data = await res.json();
-
-                if (!res.ok) {
-                    throw new Error(data.detail || 'Failed to stop browser');
-                }
-
-                if (sessions[sessionId]) {
-                    sessions[sessionId].status = 'stopped';
-                }
-                renderSessions();
-                addLog(`<span class="text-emerald-400">Browser stopped: ${sessionId}</span>`);
-            } catch (err) {
-                addLog(`<span class="text-rose-400">Failed to stop browser: ${err.message}</span>`);
-            }
-        }
-
-        async function cleanupSession(sessionId) {
-            addLog(`Cleaning up session <span class="text-indigo-400">${sessionId}</span>...`);
-
-            try {
-                const res = await fetch('/cleanup', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: sessionId })
-                });
-                const data = await res.json();
-
-                if (!res.ok) {
-                    throw new Error(data.detail || 'Failed to cleanup session');
-                }
-
-                delete sessions[sessionId];
-                if (selectedSessionId === sessionId) {
-                    selectedSessionId = null;
-                }
-                renderSessions();
-                addLog(`<span class="text-emerald-400">Session cleaned: ${sessionId}</span>`);
-            } catch (err) {
-                addLog(`<span class="text-rose-400">Failed to cleanup session: ${err.message}</span>`);
-            }
-        }
-
-        closeUrlResult.addEventListener('click', () => {
-            urlResult.classList.add('hidden');
-        });
-
-        document.getElementById('start-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            await startBrowser();
-        });
-
-        document.getElementById('clear-logs').addEventListener('click', () => {
-            logDisplay.innerHTML = '';
-        });
-
-        // SSE Connection
-        function initSSE() {
-            const eventSource = new EventSource('/events');
-
-            eventSource.onopen = () => {
-                statusText.innerText = 'Connected';
-                statusContainer.className = 'flex items-center gap-2 text-sm font-medium text-emerald-600';
-                addLog('<span class="text-emerald-400">SSE connection established.</span>');
-            };
-
-            eventSource.onmessage = (event) => {
-                const data = JSON.parse(event.data);
-                addLog(`Event: <span class="text-slate-200">${JSON.stringify(data)}</span>`);
-
-                if (data.type === 'session_created') {
-                    // Merge into any entry the REST response already created so we
-                    // don't drop fields SSE doesn't carry (cdp_port, headless, ...).
-                    const existing = sessions[data.session_id] || {};
-                    sessions[data.session_id] = {
-                        ...existing,
-                        session_id: data.session_id,
-                        url: data.url,
-                        browser: data.browser,
-                        pid: data.pid,
-                        cdp_port: data.cdp_port ?? existing.cdp_port,
-                        headless: data.headless ?? existing.headless,
-                        status: 'running'
-                    };
-                    renderSessions();
-                    selectSession(data.session_id);
-                } else if (data.type === 'session_update') {
-                    if (sessions[data.session_id]) {
-                        sessions[data.session_id].status = data.status;
-                        renderSessions();
-                    }
-                } else if (data.type === 'session_stopped') {
-                    if (sessions[data.session_id]) {
-                        sessions[data.session_id].status = 'stopped';
-                        renderSessions();
-                    }
-                } else if (data.type === 'session_cleaned') {
-                    delete sessions[data.session_id];
-                    if (selectedSessionId === data.session_id) {
-                        selectedSessionId = null;
-                    }
-                    renderSessions();
-                }
-            };
-
-            eventSource.onerror = (err) => {
-                statusText.innerText = 'Disconnected';
-                statusContainer.className = 'flex items-center gap-2 text-sm font-medium text-rose-600';
-            };
-        }
-
-        window.addEventListener('load', initSSE);
+    // ---------- boot ----------
+    loadPools(); loadStats(); connectSSE();
     </script>
 </body>
 </html>
