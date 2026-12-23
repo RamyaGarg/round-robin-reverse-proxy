@@ -84,10 +84,13 @@ UI-driven pool creation, multi-tab sync, and SSE reconnect replay.
 
 ## 🚀 Deployment
 
-- **Render** (recommended): [New Instance from Blueprint](https://render.com) -
-  connect `RamyaGarg/round-robin-reverse-proxy` (`master`); the repo-root
-  `render.yaml` handles build/start/health-check, auto-deploys on push
-- **Railway**: connect the repo - the `Procfile` is used; `PORT` auto-detected
+**Live: https://glistening-art-production-3b0c537b.up.railway.app** (Railway - deployed 2026-12-23)
+
+- **Railway** (in use): `railway up` from this repo deploys the current tree
+  (built via the `Procfile`, `PORT` auto-detected); the repo can also be
+  connected in the Railway dashboard for auto-deploy on push to `master`
+- **Render**: [New Instance from Blueprint](https://render.com) - the repo-root
+  `render.yaml` handles build/start/health-check
 
 ## 📝 License
 

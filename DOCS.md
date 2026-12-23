@@ -3,7 +3,7 @@
 **Repository**: RamyaGarg/round-robin-reverse-proxy
 **Branch**: `master`
 **Generated**: 2026-12-23 (Phase 5 - deploy & document)
-**Deployed URL**: _(pending - see [Deployment](#-deployment))_
+**Deployed URL**: https://glistening-art-production-3b0c537b.up.railway.app  *(Railway - verified end-to-end 2026-12-23: /health, pool create, 502 failover, 503, /api/recent, SSE all live)*
 
 ---
 
@@ -164,11 +164,26 @@ The repo ships a `render.yaml` blueprint at the root:
 > This is a pure-Web service (no browser launch), so Render's stock
 > **Python runtime** works - no Docker image required.
 
-### Railway
+### Railway (in use)
 
-1. Connect the GitHub repo to Railway - it builds via the `Procfile`
-   (`web: python -m backend.main`) and auto-detects the port
-2. Auto-deploys on push to `master`
+**Live: https://glistening-art-production-3b0c537b.up.railway.app** - deployed 2026-12-23 via
+the Railway CLI (`railway init` + `railway up` from this repo, built through the `Procfile`),
+public domain added with `railway domain create`. Verified live: `/health` 200, pool create,
+502 all-backends-failed, 503 unknown-prefix, `/api/recent`, and SSE `request`/`pool_changed`
+events all behaved as documented.
+
+To auto-deploy on push to `master`, connect the GitHub repo
+(`RamyaGarg/round-robin-reverse-proxy`) in the Railway dashboard
+(project *glistening-art* - Settings > GitHub), or just re-run:
+
+```bash
+railway up   # from this repo - deploys the current tree
+```
+
+> Backends must be reachable from the Railway network: `127.0.0.1` only works
+> from local dev (use `backend/demo_backend.py`). In the cloud, point pool
+> backends at real hostnames/URLs (use `127.0.0.1`-style hosts only if they run
+> on the same host as the proxy).
 
 ### Environment Variables
 
