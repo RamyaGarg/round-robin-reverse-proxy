@@ -1,38 +1,60 @@
-# 75-Minute Interview Cheat Sheet (CURL Commands) - Browser Control Service
+# Round-Robin Reverse Proxy — manual curl verification
+# 1) Start demo backends:
+#      python -m backend.demo_backend 9101
+#      python -m backend.demo_backend 9102
+# 2) Start proxy:
+#      python -m backend.main   (PORT env var honored, default 8000)
 
-# 1. Health Check
+# Health check
 curl http://localhost:8000/health
 
-# 2. Start a Browser Session (Chrome headless to a URL)
-curl -X POST "http://localhost:8000/start" \
+# Create a pool with two demo backends, rewriting /proxy/api/* -> /v1/*
+curl -X POST http://localhost:8000/api/pools \
   -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com", "browser": "chrome", "headless": true}'
+  -d '{"name":"demo","path_prefix":"/proxy/api","backend_prefix":"/v1",
+       "backends":[{"host":"127.0.0.1","port":9101},{"host":"127.0.0.1","port":9102}]}'
+# -> 201, copy pool "id" into $PID below
 
-# 2b. Start Firefox (headful)
-curl -X POST "http://localhost:8000/start" \
+export PID=<pool-id>
+
+# Add a third backend
+curl -X POST http://localhost:8000/api/pools/$PID/backends \
+  -H "Content-Type: application/json" -d '{"host":"127.0.0.1","port":9103}'
+
+# Round-robin check: 6 requests should alternate backends (X-Proxy-Backend header)
+curl -s http://localhost:8000/proxy/api/items -D- -o /dev/null | grep -i x-proxy-backend
+curl -s http://localhost:8000/proxy/api/items -D- -o /dev/null | grep -i x-proxy-backend
+curl -s http://localhost:8000/proxy/api/items -D- -o /dev/null | grep -i x-proxy-backend
+
+# Body of a proxied request
+curl -s http://localhost:8000/proxy/api/items
+
+# Manual cursor advance
+curl -X POST http://localhost:8000/api/pools/$PID/rotate
+
+# Stats
+curl http://localhost:8000/api/stats
+
+# Disable a backend, verify rotation skips it
+curl -X PATCH http://localhost:8000/api/pools/$PID/backends/0 \
+  -H "Content-Type: application/json" -d '{"enabled":false}'
+curl -s http://localhost:8000/proxy/api/items -D- -o /dev/null | grep -i x-proxy-backend
+
+# No pool matches -> 503
+curl -s http://localhost:8000/proxy/unknown/thing -w "\n%{http_code}\n"
+
+# Failover: pool with a dead port + a live one still succeeds via the live backend
+curl -X POST http://localhost:8000/api/pools \
   -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com", "browser": "firefox", "headless": false}'
+  -d '{"name":"failover","path_prefix":"/proxy/fo","backends":[
+        {"host":"127.0.0.1","port":9999},{"host":"127.0.0.1","port":9101}]}'
+# -> then: curl http://localhost:8000/proxy/fo/hello
 
-# 3. Get the Active Tab URL (use the session_id from step 2)
-curl "http://localhost:8000/geturl?session_id=abc123456789"
+# Recent request log
+curl "http://localhost:8000/api/recent?limit=10"
 
-# 4. Stop a Browser Session
-curl -X POST "http://localhost:8000/stop" \
-  -H "Content-Type: application/json" \
-  -d '{"session_id": "abc123456789"}'
-
-# 5. Cleanup (stop + delete temp profile dir)
-curl -X POST "http://localhost:8000/cleanup" \
-  -H "Content-Type: application/json" \
-  -d '{"session_id": "abc123456789"}'
-
-# 6. List All Sessions
-curl "http://localhost:8000/sessions"
-
-# 7. Test SSE Stream
-# Run this in a separate terminal to see live events
+# SSE live stream (Ctrl+C to stop)
 curl -N http://localhost:8000/events
 
-# 8. Trigger an Error (Check Resilience)
-# Unknown session -> 404 ; not-running session -> 400 ; CDP down -> 409
-curl "http://localhost:8000/geturl?session_id=does-not-exist"
+# Cleanup
+curl -X DELETE http://localhost:8000/api/pools/$PID

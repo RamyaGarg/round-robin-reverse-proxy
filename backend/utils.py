@@ -1,63 +1,61 @@
+"""SSE manager with Last-Event-ID replay support."""
 import asyncio
-import os
-import time
 import json
-from typing import List, Callable, Any
+from typing import List, Optional
+from collections import deque
 
-# --- Pattern (iii): Real-time Broadcast Manager ---
+from starlette.requests import Request
+
+
 class SSEManager:
-    def __init__(self):
-        self.queues: List[asyncio.Queue] = []
+    """Broadcasts events to live SSE subscribers.
 
-    async def subscribe(self):
+    Keeps a small ring buffer of recent events so a reconnecting client
+    can resume from its Last-Event-ID instead of losing the gap.
+    """
+
+    def __init__(self, replay_size: int = 200):
+        self.queues: List[asyncio.Queue] = []
+        self.replay: deque = deque(maxlen=replay_size)
+        self.lock = asyncio.Lock()
+
+    async def subscribe(self, request: Request):
+        last_id: Optional[str] = request.headers.get("last-event-id")
         q = asyncio.Queue()
-        self.queues.append(q)
+        async with self.lock:
+            self.queues.append(q)
+            replayed = []
+            if last_id is not None:
+                try:
+                    cutoff = int(last_id)
+                    replayed = [e for e in self.replay if e.get("id", 0) > cutoff]
+                except ValueError:
+                    replayed = []
+            else:
+                replayed = list(self.replay)[-50:]
         try:
+            for event in replayed:
+                yield self._format(event)
             while True:
                 data = await q.get()
-                yield f"data: {json.dumps(data)}\n\n"
+                yield self._format(data)
         finally:
-            self.queues.remove(q)
+            async with self.lock:
+                if q in self.queues:
+                    self.queues.remove(q)
+
+    @staticmethod
+    def _format(event: dict) -> str:
+        eid = event.get("id")
+        payload = json.dumps(event, default=str)
+        line = f"id: {eid}\n" if eid is not None else ""
+        return f"{line}data: {payload}\n\n"
 
     async def broadcast(self, message: dict):
-        for q in self.queues:
-            await q.put(message)
+        self.replay.append(message)
+        queues = list(self.queues)
+        for q in queues:
+            q.put_nowait(message)
+
 
 sse_manager = SSEManager()
-
-# --- Pattern (ii): Exponential Backoff Retry ---
-async def retry_with_backoff(
-    func: Callable,
-    max_retries: int = 3,
-    initial_delay: float = 1.0,
-    *args, **kwargs
-) -> Any:
-    delay = initial_delay
-    for i in range(max_retries):
-        try:
-            return await func(*args, **kwargs)
-        except Exception as e:
-            if i == max_retries - 1:
-                raise e
-            print(f"RETRY LOG: Attempt {i+1} failed. Retrying in {delay}s...")
-            await asyncio.sleep(delay)
-            delay *= 2
-
-# --- Pattern (iv): Efficient File Tailer ---
-async def tail_file(file_path: str, last_n: int = 10):
-    if not os.path.exists(file_path):
-        with open(file_path, "w") as f:
-            f.write(f"Log initialized at {time.ctime()}\n")
-
-    with open(file_path, "r") as f:
-        lines = f.readlines()
-        for line in lines[-last_n:]:
-            yield line.strip()
-
-        f.seek(0, os.SEEK_END)
-        while True:
-            line = f.readline()
-            if not line:
-                await asyncio.sleep(0.5)
-                continue
-            yield line.strip()
